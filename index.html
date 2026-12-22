@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Daylight museum</title>
+<meta name="claude:search" content="A virtual art museum you can walk through in 3D, with white walls, skylights, wooden floors and five named rooms. Visitors walk the rooms, click works to read about them, watch films, and buy prints and objects in the store, or browse everything as a grid instead. Also known as a virtual gallery, 3D showroom or virtual storefront.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@400;500;600&display=swap">
+<script type="importmap">{"imports":{"three":"./lib/three.module.min.js","three/addons/":"./lib/addons/","hls.js":"./lib/hls.js"}}</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-view="home">
+<header id="top">
+  <a class="brand" href="#home" data-t="name">Daylight</a>
+  <nav><a href="#walk">Walk</a><a href="#collection">Collection</a><a id="edit" href="#studio" hidden>Dashboard</a><button id="bagBtn" type="button">Bag <span id="bagN">0</span></button></nav>
+</header>
+
+<main id="home">
+  <section class="hero">
+    <img src="a/modern/hero.jpg" data-hero alt="The entrance hall, with a gold ring sculpture overhead and a large poured painting" width="1920" height="1080" fetchpriority="high">
+    <div class="open">
+      <div><h1 data-t="name">Daylight</h1><p data-t="tagline">A museum in five rooms, each named for an hour of light.</p></div>
+      <div class="ways">
+        <a class="way dark" href="#walk"><b>Walk the museum</b><span>Move through the rooms in 3D</span></a>
+        <a class="way" href="#collection"><b>Browse the collection</b><span>See every piece on one page</span></a>
+      </div>
+    </div>
+  </section>
+  <section class="inside">
+    <div class="planbox"><h2>What’s inside</h2><p>Pick a room to start there.</p><div id="plan"></div></div>
+    <ul id="roomlist"></ul>
+  </section>
+  <section class="how">
+    <h2>Getting around</h2>
+    <dl><div><dt>Look</dt><dd>Drag anywhere to turn your head.</dd></div><div><dt>Walk</dt><dd>Click or tap the floor and you’ll walk there. On a keyboard, use W, A, S, D or the arrow keys.</dd></div><div><dt>Find your way</dt><dd>Click the name over a door to go to that room, or use the floor plan in the corner.</dd></div><div><dt>See a piece up close</dt><dd>Press the floating sphere beside it. Close brings you back to the gallery, right in front of it.</dd></div></dl>
+  </section>
+  <footer><span data-t="name">Daylight</span><p>The artworks, products and prices here are samples made for this demonstration.</p><a href="#collection">Collection</a><a href="#walk">Walk the museum</a></footer>
+</main>
+
+<main id="collection" hidden>
+  <div class="chead"><h2>Collection</h2><div id="filters" role="group" aria-label="Show"></div></div>
+  <ul id="grid"></ul>
+  <footer><span data-t="name">Daylight</span><p>The artworks, products and prices here are samples made for this demonstration.</p><a href="#home">Home</a><a href="#walk">Walk the museum</a></footer>
+</main>
+
+<main id="walk" hidden>
+  <canvas id="view" tabindex="0" aria-label="3D view of the museum. Use W, A, S, D or the arrow keys to walk."></canvas>
+  <div id="hud"></div>
+  <div id="load"><img src="a/modern/hero.jpg" data-hero alt=""><div><p id="loadT">Opening the doors</p><progress id="loadP" max="1" value="0"></progress><p id="loadN"></p></div></div>
+  <div id="where" aria-live="polite"></div>
+  <div class="corner"><button id="mapT" type="button" aria-expanded="true">Floor plan</button><div id="mini"></div></div>
+  <div class="tour"><button id="prev" type="button" aria-label="Previous piece"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><button id="play" type="button">Guided tour</button><button id="next" type="button" aria-label="Next piece"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button></div>
+  <p id="hint">Drag to look. Click the floor to walk.</p>
+  <p id="note" role="status" hidden></p>
+</main>
+
+<main id="studio" hidden>
+  <div class="shead"><div><h2>Dashboard</h2><p id="state" role="status"></p></div><div class="acts"><a class="btn lite" href="#walk">Walk your draft</a><button class="btn" id="publish" type="button">Publish</button></div></div>
+  <section><h3>Museum style</h3><p class="note">Changes the building. Your works stay where you hung them.</p><div id="styles"></div><p class="msg" id="styleMsg" role="status"></p></section>
+  <section><h3>Rooms and works</h3><p class="msg" id="roomMsg" role="status"></p><div id="tabs" role="group" aria-label="Room"></div><div class="roomrow"><div id="roomForm"></div><ul id="spots"></ul></div></section>
+  <section><h3>Name and brochure</h3><div id="siteForm"></div></section>
+</main>
+
+<dialog id="detail" aria-label="Details"></dialog>
+<dialog id="bag" aria-label="Your bag"></dialog>
+<dialog id="editor" aria-label="Edit"></dialog>
+<script type="module" src="app.js"></script>
+</body>
+</html>

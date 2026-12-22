@@ -13,10 +13,10 @@ const lerp = (a, b, t) => a + (b - a) * t;
 const wrap = a => Math.atan2(Math.sin(a), Math.cos(a));
 const KD = 8;                                          // range of the light stored on sculptures
 
-export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, style, added, onProgress, onSelect, onRoom, onMove, isSelected, onBrochure }) {
+export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, style, added, own, onProgress, onSelect, onRoom, onMove, isSelected, onBrochure }) {
   // ---------------------------------------------------------------- loading
-  const base = `a/${style}/`, plan0 = await fetch(base + 'scene.json').then(r => r.json()), S = expand(plan0, added);
-  const ids = ['at', 'hn', 'ls', 'bh', 'ag', ...(added.length ? ['ex'] : [])], LOOK = S.look;
+  const base = `a/${style}/`, plan0 = await fetch(base + 'scene.json').then(r => r.json()), S = expand(plan0, added, own);
+  const ids = own ? ['at', 'ex'] : ['at', 'hn', 'ls', 'bh', 'ag', ...(added.length ? ['ex'] : [])], LOOK = S.look;
   const pics = [...new Set(Object.values(S.mats).flatMap(m => [m.t, m.rt, m.nt]).filter(Boolean))].filter(f => !/^[shalf]\d\.jpg$/.test(f));
   const files = [...pics.map(f => 'a/' + f), ...ids.flatMap(r => [`${base}mesh_${r}.json`, `${base}lm_${r}.jpg`, `${base}env_${r}.png`])];
   const sizes = await fetch('a/sizes.json').then(r => r.json());
@@ -109,7 +109,7 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     patch(m, r, lit, floor); return mats[key] = m;
   }
   function patch(m, r, lit, floor, extra) {
-    const B = box(r), R = S.rooms[r], P = b2t([PROBE[R.base][0] + R.x, PROBE[R.base][1] + R.y, PROBE[R.base][2]]);
+    const B = box(r), R = S.rooms[r], P = b2t([PROBE[R.base][0] * (R.m || 1) + R.x, PROBE[R.base][1] + R.y, PROBE[R.base][2]]);
     m.onBeforeCompile = s => {
       Object.assign(s.uniforms, { bA: { value: B.a }, bB: { value: B.b }, bP: { value: P }, tR: { value: refl.rt.texture }, mR: refl.m, rOn: refl.on }, extra?.uniforms);
       s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <project_vertex>', '#include <project_vertex>\nvW = ( modelMatrix * vec4( transformed, 1. ) ).xyz;');
@@ -198,15 +198,15 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
   }
 
   // ---------------------------------------------------------------- meshes
-  const loader = new GLTFLoader();
-  function place(root, r, dx, dy) {
-    root.position.set(dx, 0, -dy); root.updateMatrixWorld(true);
+  const loader = new GLTFLoader(), PLUG = [-20.2, 41.0];
+  function place(root, r, dx, dy, m = 1) {
+    root.position.set(dx, 0, -dy); root.scale.x = m; root.updateMatrixWorld(true);
     root.traverse(o => {
       if (!o.isMesh) return;
       const n = o.material.name.replace(/\.\d+$/, ''), dyn = o.geometry.hasAttribute('color') && !o.geometry.hasAttribute('uv1');
       o.matrixAutoUpdate = false; for (let q = o; q; q = q.parent) if (/_plug/.test(q.name)) { o.userData.door = true; o.visible = S.closed.some(c => c.room === r); }
       if (o.userData.door) { o.updateMatrix(); o.matrix.premultiply(new THREE.Matrix4().makeTranslation(0, 0, .105)); o.matrixWorldNeedsUpdate = true; o.updateMatrixWorld(true); }
-      if (n.startsWith('cov_')) { o.material = litMat(r, { color: 0xffffff, roughness: .6 }); const c = o; new THREE.ImageLoader().load(getPiece('s1').image, im => { const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; c.material.map = t; c.material.needsUpdate = true; }); }
+      if (n.startsWith('cov_')) { o.material = litMat(r, { color: 0xffffff, roughness: .6 }); const c = o; new THREE.ImageLoader().load(getPiece('s1')?.image || 'a/s1.jpg', im => { const t = new THREE.Texture(im); t.flipY = false; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8; t.needsUpdate = true; c.material.map = t; c.material.needsUpdate = true; }); }
       else if (S.mats[n]?.e) o.material = emissive(n);
       else { o.material = material(r, n, dyn ? 'vtx' : 'map'); if (FLOOR[n]) refl.floors.push(o); }
     });
@@ -216,7 +216,16 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     const s = atob(json(`${base}mesh_${r}.json`).data), bin = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) bin[i] = s.charCodeAt(i);
     const g = (await loader.parseAsync(bin.buffer, '')).scene;
     if (r !== 'ex') return place(g, r, 0, 0);
-    S.copies.forEach((c, i) => place(i ? g.clone() : g, c.id, c.x, c.y));
+    if (S.shut.length) {
+      // Doorways of the entrance hall that lead nowhere yet are closed with the same doors the galleries have.
+      const leaf = []; g.updateMatrixWorld(true); g.traverse(o => { if (!o.isMesh) return; for (let q = o; q; q = q.parent) if (/_plug/.test(q.name)) { leaf.push(o); break; } });
+      for (const d of S.shut) {
+        const T = new THREE.Matrix4().makeTranslation(d.pos[0], 0, -d.pos[1]).multiply(new THREE.Matrix4().makeRotationY(d.turn)).multiply(new THREE.Matrix4().makeScale(d.w / 2.4, d.h / 3.2, 1)).multiply(new THREE.Matrix4().makeTranslation(-PLUG[0], 0, PLUG[1]));
+        for (const o of leaf) { const c = new THREE.Mesh(o.geometry, S.mats[o.material.name.replace(/\.\d+$/, '')]?.e ? o.material : material('at', o.material.name.replace(/\.\d+$/, ''), 'vtx')); c.matrixAutoUpdate = false; c.matrix.copy(T).multiply(o.matrixWorld); scene.add(c); }
+      }
+    }
+    // Copy the room first: placing it swaps its materials for lit ones.
+    const each = S.copies.map((c, i) => i ? g.clone() : g); S.copies.forEach((c, i) => place(each[i], c.id, c.x, c.y, c.m));
   }));
   for (const k in raw) delete raw[k];
 
@@ -250,14 +259,15 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     plane(null, null, null, w, h, 380, (g, W, H) => { g.fillStyle = style === 'retro' ? '#fff3de' : LOOK.ink; g.textBaseline = 'middle'; g.textAlign = 'center'; const n = getSite().name; fitText(g, n, W - .1, 1.35, 500); g.fillText(n, W / 2, H / 2); }, { geo, raw: style === 'retro' });
   }
   // The brochures on the front desk.
+  const covers = [], offers = () => getSite().brochures !== false;
   const DESK = { x: 4.88, y: .25, z: 1.12 };
   for (const [x, y, z, a] of [[4.75, .24, 1.1175, .05], [5.02, .26, 1.1015, -.03]]) {
     const m = plane([x, y, z], [0, 0, 1], [1, 0, 0], .21, .297, 1400, (g, w, h) => {
       g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#d93a20'; g.beginPath(); g.arc(w * .5, h * .40, w * .30, 0, 7); g.fill(); g.fillStyle = INK; const n = getSite().name; fitText(g, n, w - .03, .036, 600); g.textAlign = 'center'; g.fillText(n, w / 2, h * .84); }, { solid: true }).mesh;
-    m.quaternion.setFromEuler(new THREE.Euler(-PI / 2, 0, a));
+    m.quaternion.setFromEuler(new THREE.Euler(-PI / 2, 0, a)); covers.push(m);
   }
-  hits.push({ kind: 'brochure', c: b2t([DESK.x, DESK.y, DESK.z]), r: .3, room: 'at' });
-  const redrawSigns = () => signs.forEach(s => s.redraw());
+  hits.push({ kind: 'brochure', c: b2t([DESK.x, DESK.y, DESK.z]), r: .3, room: 'at', get off() { return !offers(); } });
+  const redrawSigns = () => { signs.forEach(s => s.redraw()); covers.forEach(m => { m.visible = offers(); }); };
 
   // ---------------------------------------------------------------- floor plan: where one can stand and see
   const YMAX = Math.max(...Object.values(S.rooms).map(R => R.y1)), CELL = .2, X0 = -23.4, Y0 = -3, NX = 235, NY = Math.ceil((YMAX + 1.2 - Y0) / CELL), walk = new Uint8Array(NX * NY), open = new Uint8Array(NX * NY);
@@ -323,7 +333,7 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     }
   }
   const ARR0 = { at: [0, 1.6, 0, 9], hn: [-10.4, 9.4, -20, 11.6], ls: [10.2, 11.4, 18, 9.8], bh: [6.2, 21.2, 12.4, 28], ag: [-5.2, 20.6, -13, 26.5] };
-  function goRoom(r, done) { const q = S.rooms[r], a = ARR0[r] || [-20.2 + q.x, 31.3 + q.y, -13.4 + q.x, 37.6 + q.y]; moveTo(a[0], -a[1], { yaw: yawTo(a[0], -a[1], a[2], -a[3]), pitch: r === 'at' ? .06 : 0 }, done); }
+  function goRoom(r, done) { const q = S.rooms[r], m = q.m || 1, a = ARR0[r] || [-20.2 * m + q.x, 31.3 + q.y, -13.4 * m + q.x, 37.6 + q.y]; moveTo(a[0], -a[1], { yaw: yawTo(a[0], -a[1], a[2], -a[3]), pitch: r === 'at' ? .06 : 0 }, done); }
 
   // ---------------------------------------------------------------- pointing
   for (const s of S.slots) hits.push({ kind: 'piece', id: s.id, c: b2t(s.pos), n: b2t(s.n), t: b2t(s.t), get w() { return slots[s.id].w + .1; }, get h() { return slots[s.id].h + .1; }, get off() { return !slots[s.id].shown; }, room: s.room });
@@ -368,21 +378,33 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
   addEventListener('keydown', kd); addEventListener('keyup', ku); addEventListener('blur', () => { for (const k in keys) keys[k] = 0; });
 
   // ---------------------------------------------------------------- floating spheres: press one to open the work
-  const ORB = { modern: ['#e2371b', '#ffffff', 0], grand: ['#f0b13a', '#2a1c0c', .15], foundry: ['#ffb021', '#1b1a18', 0], retro: ['#0f6d6a', '#fff3de', 0] }[style];
+  const ORB = { modern: ['#e2371b', '#ffffff', 0], grand: ['#e0982a', '#fffaf0', .15], foundry: ['#f29a12', '#ffffff', 0], retro: ['#0f6d6a', '#fff3de', 0] }[style];
   // A real ball stretches toward the edges of a wide view. These are drawn parallel to the screen and shaded as a ball, so the outline is a true circle everywhere.
   const orbGeo = new THREE.PlaneGeometry(2, 2), shadeGeo = new THREE.PlaneGeometry(2, 2);
-  const orbMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { tint: { value: new THREE.Color(ORB[0]) }, metal: { value: ORB[2] } },
+  const orbMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { ink: { value: new THREE.Color(ORB[1]) }, tint: { value: new THREE.Color(ORB[0]) }, metal: { value: ORB[2] } },
     vertexShader: `varying vec2 q; void main(){ q = position.xy * 1.04; vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.); c.xy += q * length(modelMatrix[0].xyz); gl_Position = projectionMatrix * c; }`,
-    fragmentShader: `varying vec2 q; uniform vec3 tint; uniform float metal;
+    fragmentShader: `varying vec2 q; uniform vec3 tint, ink; uniform float metal;
+      // A plus with rounded ends: distance to its outline.
+      float bar(vec2 p, vec2 b){ vec2 d = abs(p) - b + .03; return length(max(d, 0.)) + min(max(d.x, d.y), 0.) - .03; }
+      float plus(vec2 p){ return min(bar(p, vec2(.47, .088)), bar(p, vec2(.088, .47))); }
       void main(){
         float r = length(q), a = 1. - smoothstep(1. - fwidth(r) * 1.5, 1., r); if (a <= 0.) discard;
-        vec3 n = vec3(q, sqrt(max(0., 1. - r * r))), l = normalize(vec3(-.45, .72, .62)), h = normalize(l + vec3(0., 0., 1.));
+        vec3 n = vec3(q, sqrt(max(0., 1. - r * r))), l = normalize(vec3(-.45, .72, .62)), h = normalize(vec3(-.52, .60, .60));
         float d = dot(n, l), lit = smoothstep(-.75, 1., d), rim = pow(1. - n.z, 3.);
         vec3 c = tint * mix(.16, 1.12, lit * lit * (1.6 - .6 * lit));
         c += tint * .30 * smoothstep(.15, 1., -n.y) * (1. - n.z);
         c += vec3(.95, .97, 1.) * rim * (.10 + .32 * smoothstep(-.1, .9, n.y));
         float s = max(0., dot(n, h));
-        c += mix(vec3(1.), tint, metal * .5) * (.20 * pow(s, 14.) + .75 * smoothstep(.972, .992, s));
+        c += mix(vec3(1.), tint, metal * .5) * (.16 * pow(s, 18.) + .7 * smoothstep(.986, .996, s));
+        // The plus stands off the ball: its shadow falls down and to the right, its sides show below, its edge catches the light.
+        float w = fwidth(r) * .9 + .004;
+        c *= 1. - .50 * (1. - smoothstep(-.02, .17, plus(q - vec2(.075, -.105)))) * (1. - smoothstep(.80, 1., r));
+        float side = 1e3; for (int i = 1; i <= 6; i++) side = min(side, plus(q - vec2(.0085, -.0150) * float(i)));
+        c = mix(c, ink * mix(vec3(.50), tint, .35), 1. - smoothstep(-w, w, side));
+        float e = plus(q), t = .012; vec2 g = vec2(plus(q + vec2(t, 0.)) - plus(q - vec2(t, 0.)), plus(q + vec2(0., t)) - plus(q - vec2(0., t))) / (2. * t);
+        float edge = smoothstep(-.045, -.005, e);
+        vec3 top = ink * (.90 + .08 * q.y) + edge * dot(g, normalize(vec2(-.5, .85))) * vec3(.14) ;
+        c = mix(c, top, 1. - smoothstep(-w, w, e));
         gl_FragColor = vec4(c, a);
         #include <colorspace_fragment>
       }` });
@@ -395,12 +417,12 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     const s = { id, room, p, r, g, b, shade: null, k: 1, on: null, ph: spots.length * 2.4, live: () => true }; spots.push(s); return s;
   }
   const byId = {};
-  for (const s of S.slots) { byId[s.id] = orb(s.id, s.room, b2t(s.pos), .125, () => onSelect(s.id)); byId[s.id].n = b2t(s.n); const sh = byId[s.id].shade = new THREE.Mesh(shadeGeo, shadeMat); sh.renderOrder = 2; sh.quaternion.setFromUnitVectors(new V3(0, 0, 1), byId[s.id].n); scene.add(sh); byId[s.id].live = () => slots[s.id].shown; }
+  for (const s of S.slots) { byId[s.id] = orb(s.id, s.room, b2t(s.pos), .14, () => onSelect(s.id)); byId[s.id].n = b2t(s.n); const sh = byId[s.id].shade = new THREE.Mesh(shadeGeo, shadeMat); sh.renderOrder = 2; sh.quaternion.setFromUnitVectors(new V3(0, 0, 1), byId[s.id].n); scene.add(sh); byId[s.id].live = () => slots[s.id].shown; }
   function seat(o) { const q = byId[o.id], s = o.slot; if (!q) return; const side = o.w / 2 + LOOK.fw + .26; q.p.copy(b2t(s.pos)).addScaledVector(b2t(s.t), side).addScaledVector(b2t(s.n), .24); q.p.y = Math.max(1.3, Math.min(1.75, s.pos[2] - o.h / 2 + .45)); }
   const PUT = { r1: [2.5, 6.4, 1.7, .125], k1: [13.45, 7.25, 1.45, .125], k2: [15.95, 10.1, 1.45, .125], k3: [14.45, 13.9, 1.5, .125], k4: [19.6, 6.5, 1.45, .125] };
-  for (const k of S.sculpt) { const q = PUT[k.id] || [k.pos[0], k.pos[1], k.pos[2] + SR[k.id] + .10, .06]; byId[k.id] = orb(k.id, k.room, b2t(q), q[3], () => onSelect(k.id)); }
-  const leaflet = orb('brochure', 'at', b2t([DESK.x, DESK.y, 1.47]), .11, () => onBrochure()); leaflet.always = 9;
-  const nameSpots = () => spots.forEach(s => { const p = s.id === 'brochure' ? null : getPiece(s.id), t = p ? p.title || 'Untitled' : 'Download brochure'; s.b.firstChild.textContent = p?.video ? 'Watch ' + t : t; s.b.setAttribute('aria-label', p ? (p.video ? 'Watch ' : 'Look closer: ') + t : t); });
+  for (const k of S.sculpt) { const q = PUT[k.id] || [k.pos[0], k.pos[1], k.pos[2] + SR[k.id] + .10, .06]; byId[k.id] = orb(k.id, k.room, b2t(q), q[3], () => onSelect(k.id)); byId[k.id].live = () => { const w = getPiece(k.id); return !!w && !w.hidden; }; }
+  const leaflet = orb('brochure', 'at', b2t([DESK.x, DESK.y, 1.47]), .11, () => onBrochure()); leaflet.always = 9; leaflet.live = offers;
+  const nameSpots = () => spots.forEach(s => { const p = s.id === 'brochure' ? null : getPiece(s.id), t = p ? p.title || 'Untitled' : s.id === 'brochure' ? 'Download brochure' : ''; s.b.firstChild.textContent = p?.video ? 'Watch ' + t : t; s.b.setAttribute('aria-label', p ? (p.video ? 'Watch ' : 'Look closer: ') + t : t); });
   const pr = new V3(), at3 = new V3();
   function placeSpots(t = performance.now()) {
     camera.updateMatrixWorld();
@@ -410,8 +432,8 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
       // A slow drift, a little different for each sphere.
       const m = still.matches ? 0 : 1; at3.copy(s.p); at3.y += Math.sin(t * .00085 + s.ph) * .055 * m; at3.x += Math.sin(t * .0005 + s.ph * 2) * .022 * m; at3.z += Math.cos(t * .00043 + s.ph) * .022 * m;
       s.k += ((s.hot ? 1.22 : 1) - s.k) * .15; s.g.position.copy(at3);
-      // Sized by depth, never under 12 px or over 32 px in radius, so it stays a small ball up close.
-      const deep = Math.max(.2, pr.copy(at3).applyMatrix4(camera.matrixWorldInverse).z * -1), size3 = Math.min(Math.max(s.r, Math.min(s.r * 2.2, 12 * deep / f)), 32 * deep / f) * s.k; s.g.scale.setScalar(size3);
+      // Sized by depth, never under 15 px or over 34 px in radius, so it stays a small ball up close.
+      const deep = Math.max(.2, pr.copy(at3).applyMatrix4(camera.matrixWorldInverse).z * -1), size3 = Math.min(Math.max(s.r, Math.min(s.r * 2.2, 15 * deep / f)), 34 * deep / f) * s.k; s.g.scale.setScalar(size3);
       if (s.shade) { s.shade.position.copy(at3).addScaledVector(s.n, -.232); s.shade.position.y -= size3 * .75; s.shade.scale.setScalar(size3 * 1.55); }
       const n = s.n, show = !isSelected() && d < 16 && d > .4 && (!n || (cam.x - s.p.x) * n.x + (cam.z - s.p.z) * n.z > -.1) && lineOfSight(cam.x, cam.z, s.p.x, s.p.z);
       pr.copy(at3).project(camera); const vis = show && pr.z < 1 && Math.abs(pr.x) < 1.02 && Math.abs(pr.y) < 1.02;
@@ -487,6 +509,8 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     bare(on) { bare = on; },
     hush(on) { quiet = on; runVideos(); },
     dispose() { running = started = false; ac.abort(); removeEventListener('keydown', kd); removeEventListener('keyup', ku); for (const o of Object.values(slots)) { o.key = null; o.hls?.destroy(); o.video?.pause(); } hud.replaceChildren(); scene.traverse(o => { o.geometry?.dispose(); if (o.material) { o.material.map?.dispose(); o.material.dispose(); } }); Object.values(LT).forEach(t => t.dispose()); Object.values(ENV).forEach(t => t.dispose()); refl.rt.dispose(); pm.dispose(); renderer.dispose(); },
+    // Straight into a room, facing its best wall.
+    jump(r) { instant = true; try { goRoom(r); } finally { instant = false; } step(0); expo = EXPO[state.room]; },
     visit, goRoom, moveTo, cam, plan: S,
     offset(x, y) { view.tx = x; view.ty = y; },
     refresh(id) { if (id) hang(id); else Object.keys(slots).forEach(hang); redrawSigns(); nameSpots(); },

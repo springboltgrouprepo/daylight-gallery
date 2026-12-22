@@ -369,43 +369,55 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
 
   // ---------------------------------------------------------------- floating spheres: press one to open the work
   const ORB = { modern: ['#e2371b', '#ffffff', 0], grand: ['#f0b13a', '#2a1c0c', .15], foundry: ['#ffb021', '#1b1a18', 0], retro: ['#0f6d6a', '#fff3de', 0] }[style];
-  const orbGeo = new THREE.SphereGeometry(1, 40, 28), glyphs = {};
-  for (const k of ['plus', 'play', 'down']) {
-    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'); g.strokeStyle = g.fillStyle = ORB[1]; g.lineWidth = 13; g.beginPath();
-    if (k === 'plus') { g.moveTo(64, 26); g.lineTo(64, 102); g.moveTo(26, 64); g.lineTo(102, 64); g.stroke(); }
-    if (k === 'play') { g.moveTo(44, 26); g.lineTo(104, 64); g.lineTo(44, 102); g.fill(); }
-    if (k === 'down') { g.moveTo(64, 22); g.lineTo(64, 78); g.moveTo(38, 54); g.lineTo(64, 80); g.lineTo(90, 54); g.moveTo(30, 102); g.lineTo(98, 102); g.stroke(); }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; glyphs[k] = t;
-  }
-  const orbMat = {}, orbMaterial = r => orbMat[baseOf(r)] ||= new THREE.MeshPhysicalMaterial({ color: ORB[0], roughness: .22, metalness: ORB[2], envMap: ENV[baseOf(r)], envMapIntensity: 1 / EXB[baseOf(r)] * .55, clearcoat: .6, clearcoatRoughness: .1, emissive: ORB[0], emissiveIntensity: .62 / EXB[baseOf(r)] });
+  // A real ball stretches toward the edges of a wide view. These are drawn parallel to the screen and shaded as a ball, so the outline is a true circle everywhere.
+  const orbGeo = new THREE.PlaneGeometry(2, 2), shadeGeo = new THREE.PlaneGeometry(2, 2);
+  const orbMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { tint: { value: new THREE.Color(ORB[0]) }, metal: { value: ORB[2] } },
+    vertexShader: `varying vec2 q; void main(){ q = position.xy * 1.04; vec4 c = modelViewMatrix * vec4(0., 0., 0., 1.); c.xy += q * length(modelMatrix[0].xyz); gl_Position = projectionMatrix * c; }`,
+    fragmentShader: `varying vec2 q; uniform vec3 tint; uniform float metal;
+      void main(){
+        float r = length(q), a = 1. - smoothstep(1. - fwidth(r) * 1.5, 1., r); if (a <= 0.) discard;
+        vec3 n = vec3(q, sqrt(max(0., 1. - r * r))), l = normalize(vec3(-.45, .72, .62)), h = normalize(l + vec3(0., 0., 1.));
+        float d = dot(n, l), lit = smoothstep(-.75, 1., d), rim = pow(1. - n.z, 3.);
+        vec3 c = tint * mix(.16, 1.12, lit * lit * (1.6 - .6 * lit));
+        c += tint * .30 * smoothstep(.15, 1., -n.y) * (1. - n.z);
+        c += vec3(.95, .97, 1.) * rim * (.10 + .32 * smoothstep(-.1, .9, n.y));
+        float s = max(0., dot(n, h));
+        c += mix(vec3(1.), tint, metal * .5) * (.20 * pow(s, 14.) + .75 * smoothstep(.972, .992, s));
+        gl_FragColor = vec4(c, a);
+        #include <colorspace_fragment>
+      }` });
+  const shadeTex = (() => { const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), k = g.createRadialGradient(64, 64, 4, 64, 64, 64); k.addColorStop(0, 'rgba(20,14,10,.42)'); k.addColorStop(.45, 'rgba(20,14,10,.22)'); k.addColorStop(1, 'rgba(20,14,10,0)'); g.fillStyle = k; g.fillRect(0, 0, 128, 128); return new THREE.CanvasTexture(c); })();
+  const shadeMat = new THREE.MeshBasicMaterial({ map: shadeTex, transparent: true, depthWrite: false, toneMapped: false });
   const spots = []; let bare = false;
-  function orb(id, room, p, r, icon, open) {
-    const g = new THREE.Group(), ball = new THREE.Mesh(orbGeo, orbMaterial(room)), face = new THREE.Mesh(new THREE.PlaneGeometry(1.15, 1.15), new THREE.MeshBasicMaterial({ map: glyphs[icon], transparent: true, depthWrite: false, toneMapped: false }));
-    face.renderOrder = 3; face.position.z = 1.02; g.add(ball, face); g.scale.setScalar(r); scene.add(g);
+  function orb(id, room, p, r, open) {
+    const g = new THREE.Mesh(orbGeo, orbMat); g.renderOrder = 3; g.frustumCulled = false; g.scale.setScalar(r); scene.add(g);
     const b = document.createElement('button'); b.className = 'spot'; b.type = 'button'; b.onclick = open; b.append(document.createElement('span')); hud.append(b);
-    const s = { id, room, p, r, g, b, face, k: 1, on: null, ph: spots.length * 2.4, live: () => true }; spots.push(s); return s;
+    const s = { id, room, p, r, g, b, shade: null, k: 1, on: null, ph: spots.length * 2.4, live: () => true }; spots.push(s); return s;
   }
   const byId = {};
-  for (const s of S.slots) { byId[s.id] = orb(s.id, s.room, b2t(s.pos), .14, 'plus', () => onSelect(s.id)); byId[s.id].n = b2t(s.n); byId[s.id].live = () => slots[s.id].shown; }
-  function seat(o) { const q = byId[o.id], s = o.slot; if (!q) return; const side = o.w / 2 + LOOK.fw + .26; q.p.copy(b2t(s.pos)).addScaledVector(b2t(s.t), side).addScaledVector(b2t(s.n), .24); q.p.y = Math.max(1.3, Math.min(1.75, s.pos[2] - o.h / 2 + .45)); q.face.material.map = glyphs[getPiece(o.id).video ? 'play' : 'plus']; }
-  const PUT = { r1: [2.5, 6.4, 1.7, .15], k1: [13.45, 7.25, 1.45, .14], k2: [15.95, 10.1, 1.45, .14], k3: [14.45, 13.9, 1.5, .14], k4: [19.6, 6.5, 1.45, .14] };
-  for (const k of S.sculpt) { const q = PUT[k.id] || [k.pos[0], k.pos[1], k.pos[2] + SR[k.id] + .10, .06]; byId[k.id] = orb(k.id, k.room, b2t(q), q[3], 'plus', () => onSelect(k.id)); }
-  const leaflet = orb('brochure', 'at', b2t([DESK.x, DESK.y, 1.47]), .10, 'down', () => onBrochure()); leaflet.always = 9;
-  const nameSpots = () => spots.forEach(s => { const p = s.id === 'brochure' ? null : getPiece(s.id), t = p ? p.title || 'Untitled' : 'Download brochure'; s.b.firstChild.textContent = t; s.b.setAttribute('aria-label', p ? (p.video ? 'Watch ' : 'Look closer: ') + t : t); });
+  for (const s of S.slots) { byId[s.id] = orb(s.id, s.room, b2t(s.pos), .125, () => onSelect(s.id)); byId[s.id].n = b2t(s.n); const sh = byId[s.id].shade = new THREE.Mesh(shadeGeo, shadeMat); sh.renderOrder = 2; sh.quaternion.setFromUnitVectors(new V3(0, 0, 1), byId[s.id].n); scene.add(sh); byId[s.id].live = () => slots[s.id].shown; }
+  function seat(o) { const q = byId[o.id], s = o.slot; if (!q) return; const side = o.w / 2 + LOOK.fw + .26; q.p.copy(b2t(s.pos)).addScaledVector(b2t(s.t), side).addScaledVector(b2t(s.n), .24); q.p.y = Math.max(1.3, Math.min(1.75, s.pos[2] - o.h / 2 + .45)); }
+  const PUT = { r1: [2.5, 6.4, 1.7, .125], k1: [13.45, 7.25, 1.45, .125], k2: [15.95, 10.1, 1.45, .125], k3: [14.45, 13.9, 1.5, .125], k4: [19.6, 6.5, 1.45, .125] };
+  for (const k of S.sculpt) { const q = PUT[k.id] || [k.pos[0], k.pos[1], k.pos[2] + SR[k.id] + .10, .06]; byId[k.id] = orb(k.id, k.room, b2t(q), q[3], () => onSelect(k.id)); }
+  const leaflet = orb('brochure', 'at', b2t([DESK.x, DESK.y, 1.47]), .11, () => onBrochure()); leaflet.always = 9;
+  const nameSpots = () => spots.forEach(s => { const p = s.id === 'brochure' ? null : getPiece(s.id), t = p ? p.title || 'Untitled' : 'Download brochure'; s.b.firstChild.textContent = p?.video ? 'Watch ' + t : t; s.b.setAttribute('aria-label', p ? (p.video ? 'Watch ' : 'Look closer: ') + t : t); });
   const pr = new V3(), at3 = new V3();
   function placeSpots(t = performance.now()) {
     camera.updateMatrixWorld();
     const { w, h } = size(), f = h / 2 / Math.tan(camera.fov * PI / 360); let best = null, bs = 1e9;
     for (const s of spots) {
-      const d = Math.hypot(s.p.x - cam.x, s.p.z - cam.z), live = s.live(); s.g.visible = live && !bare && d < 24; if (!live) { if (s.on !== false) { s.on = false; s.b.hidden = true; } continue; }
+      const d = Math.hypot(s.p.x - cam.x, s.p.z - cam.z), live = s.live(); s.g.visible = live && !bare && d < 24; if (s.shade) s.shade.visible = s.g.visible; if (!live) { if (s.on !== false) { s.on = false; s.b.hidden = true; } continue; }
       // A slow drift, a little different for each sphere.
       const m = still.matches ? 0 : 1; at3.copy(s.p); at3.y += Math.sin(t * .00085 + s.ph) * .055 * m; at3.x += Math.sin(t * .0005 + s.ph * 2) * .022 * m; at3.z += Math.cos(t * .00043 + s.ph) * .022 * m;
-      s.k += ((s.hot ? 1.22 : 1) - s.k) * .15; s.g.position.copy(at3); const dist = camera.position.distanceTo(at3), size3 = Math.max(s.r, Math.min(s.r * 2.2, 15 * dist / f)) * s.k; s.g.scale.setScalar(size3); s.g.lookAt(camera.position);
+      s.k += ((s.hot ? 1.22 : 1) - s.k) * .15; s.g.position.copy(at3);
+      // Sized by depth, never under 12 px or over 32 px in radius, so it stays a small ball up close.
+      const deep = Math.max(.2, pr.copy(at3).applyMatrix4(camera.matrixWorldInverse).z * -1), size3 = Math.min(Math.max(s.r, Math.min(s.r * 2.2, 12 * deep / f)), 32 * deep / f) * s.k; s.g.scale.setScalar(size3);
+      if (s.shade) { s.shade.position.copy(at3).addScaledVector(s.n, -.232); s.shade.position.y -= size3 * .75; s.shade.scale.setScalar(size3 * 1.55); }
       const n = s.n, show = !isSelected() && d < 16 && d > .4 && (!n || (cam.x - s.p.x) * n.x + (cam.z - s.p.z) * n.z > -.1) && lineOfSight(cam.x, cam.z, s.p.x, s.p.z);
       pr.copy(at3).project(camera); const vis = show && pr.z < 1 && Math.abs(pr.x) < 1.02 && Math.abs(pr.y) < 1.02;
       if (vis !== s.on) { s.on = vis; s.b.hidden = !vis; }
       if (!vis) continue;
-      const px = Math.max(44, 2 * size3 * f / Math.max(.4, dist) + 8); s.b.style.width = s.b.style.height = px.toFixed(0) + 'px';
+      const px = Math.max(44, 2 * size3 * f / deep + 10); s.b.style.width = s.b.style.height = px.toFixed(0) + 'px';
       s.b.style.transform = `translate(${((pr.x + 1) / 2 * w).toFixed(1)}px,${((1 - pr.y) / 2 * h).toFixed(1)}px) translate(-50%,-50%)`;
       if (s.always ? d < s.always : d < 7) { const c = d + Math.abs(pr.x) * 5; if (c < bs) { bs = c; best = s; } }
       s.hot = s.b.matches(':hover,:focus-visible');

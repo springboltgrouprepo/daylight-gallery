@@ -1,5 +1,5 @@
 // The walkthrough. The building was modeled and lit in Blender: each room has a baked light map
-// (lm_*.jpg), a reflection probe (env_*.png, light stored as RGBE) and a mesh (mesh_*.json), one set per museum style,
+// (lm_*.jpg), a reflection probe (env_*.png, light stored as RGBE) and a mesh (mesh_*.json), one set per gallery style,
 // in a/<style>/. This file puts them together,
 // hangs the work from content.js on the walls, and handles moving around.
 import * as THREE from 'three';
@@ -163,7 +163,7 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
   async function hang(id) {
     const o = slots[id]; if (!o) return;
     const p = getPiece(id), shown = p && !p.hidden && (p.image || p.video), key = shown ? [p.video, p.image, p.poster, p.scale].join('|') : ''; if (o.key === key) return; o.key = key;
-    o.hls?.destroy(); o.hls = null; o.playing = false;
+    o.hls?.destroy(); o.hls = null; o.playing = false; o.film = null; o.on = false;
     if (o.video) { o.video.pause(); o.video.removeAttribute('src'); o.video.load(); o.video = null; }
     o.shown = !!shown; if (!shown) { strip(o); return; }
     const scale = +p.scale || 1, screen = !!p.video, still = p.image || p.poster;
@@ -177,24 +177,33 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
         if (!o.playing) frameUp(o, t, im.naturalWidth || 4, im.naturalHeight || 3, screen, scale);
       } catch { if (o.key === key && !o.playing) frameUp(o, blank(), screen ? 16 : 4, screen ? 9 : 3, screen, scale); }
     } else frameUp(o, blank(), 16, 9, screen, scale);
-    if (p.video) {
-      const v = document.createElement('video'); Object.assign(v, { loop: true, muted: true, playsInline: true, preload: 'auto', crossOrigin: 'anonymous' });
-      o.video = v;
-      if (/\.m3u8(\?|$)/.test(p.video)) {
-        // hls.js plays streams in most browsers; iPhones play them natively.
-        const Hls = await import('hls.js').then(m => m.default, () => null); if (o.key !== key) return;
-        if (Hls?.isSupported()) { const h = new Hls({ capLevelToPlayerSize: false }); h.loadSource(p.video); h.attachMedia(v); o.hls = h; } else v.src = p.video;
-      } else v.src = p.video;
-      v.addEventListener('playing', () => {
-        if (o.video !== v || o.playing) return; o.playing = true;
-        const t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; frameUp(o, t, v.videoWidth, v.videoHeight, true, scale);
-      });
-      runVideos();
-    }
+    o.film = p.video || null; if (o.film) runVideos();
   }
-  let started = false, quiet = false;
+  // A film is only fetched once a visitor is near it, so a gallery can hold many of them.
+  async function roll(o) {
+    if (o.video) { o.hls?.startLoad(); o.video.play().catch(() => {}); return; }
+    const url = o.film, key = o.key, scale = +getPiece(o.id)?.scale || 1, v = document.createElement('video'); Object.assign(v, { loop: true, muted: true, playsInline: true, preload: 'auto', crossOrigin: 'anonymous' }); o.video = v;
+    v.addEventListener('playing', () => {
+      if (o.video !== v || o.playing) return; o.playing = true;
+      const t = new THREE.VideoTexture(v); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; frameUp(o, t, v.videoWidth, v.videoHeight, true, scale);
+    });
+    if (/\.m3u8(\?|$)/.test(url)) {
+      // hls.js plays streams in most browsers; iPhones play them natively.
+      const Hls = await import('hls.js').then(m => m.default, () => null); if (o.key !== key || o.video !== v) return;
+      if (Hls?.isSupported()) {
+        const h = new Hls({ capLevelToPlayerSize: false, maxBufferLength: 12, maxMaxBufferLength: 20 }); o.hls = h;
+        // 720p is plenty on a wall. Opening the film plays it at full quality.
+        h.on(Hls.Events.MANIFEST_PARSED, () => { let top = 0; h.levels.forEach((l, i) => { if (Math.min(l.width || 1e4, l.height || 1e4) <= 720) top = Math.max(top, i); }); h.autoLevelCapping = top; });
+        h.loadSource(url); h.attachMedia(v);
+      } else v.src = url;
+    } else v.src = url;
+    if (o.on) v.play().catch(() => {});
+  }
+  // The nearest few films in sight play. The rest hold still.
+  const PLAYING = 3; let started = false, quiet = false;
   function runVideos() {
-    for (const o of Object.values(slots)) if (o.video) { const near = started && !quiet && !document.hidden && (o.room === state.room || lineOfSight(cam.x, cam.z, ...Object.values(front(o.slot, .8)))); near ? o.video.play().catch(() => {}) : o.video.pause(); }
+    const films = Object.values(slots).filter(o => o.film), near = started && !quiet && !document.hidden ? films.map(o => { const f = front(o.slot, .8); return { o, d: Math.hypot(f.x - cam.x, f.z - cam.z), f }; }).filter(q => q.d < 22 && (q.o.room === state.room || lineOfSight(cam.x, cam.z, q.f.x, q.f.z))).sort((a, b) => a.d - b.d).slice(0, PLAYING).map(q => q.o) : [];
+    for (const o of films) { const on = near.includes(o); if (on === o.on && (!on || !o.video?.paused)) continue; o.on = on; if (on) roll(o); else if (o.video) { o.video.pause(); o.hls?.stopLoad(); } }
   }
 
   // ---------------------------------------------------------------- meshes
@@ -250,7 +259,7 @@ export async function createWalk({ canvas, hud, getPiece, getRoom, getSite, styl
     plane(s.pos, s.n, s.t, s.w, s.h, 260, (g, w, h) => { g.fillStyle = PALE.includes(baseOf(s.room)) ? '#f6f1e6' : LOOK.ink; const nm = getRoom(s.to).name; const plate = style === 'foundry', z = fitText(g, nm, w - (plate ? .4 : .06), plate ? .29 : .36, 500); if (plate) { const q = nm.trim() ? g.measureText(nm).width + .34 : 0; g.fillStyle = '#131416'; g.fillRect((w - q) / 2, .02, q, h - .04); g.fillStyle = '#ffffff'; } g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(nm, w / 2, h / 2 + .01); }, { raw: style === 'foundry' });
     hits.push({ kind: 'go', to: s.to, c: b2t(s.pos), n: b2t(s.n), t: b2t(s.t), w: s.w, h: s.h, room: s.room });
   }
-  // The museum's name on the curved wall of the entrance hall.
+  // The gallery's name on the curved wall of the entrance hall.
   {
     const C = S.curve, w = 5.6, h = 1.7, r = C.r - .012, half = w / 2 / r, seg = 40, pos = [], uv = [], ix = [];
     for (let i = 0; i <= seg; i++) for (const j of [0, 1]) { const a = PI / 2 + half - 2 * half * i / seg; pos.push(...b2t([C.c[0] + r * Math.cos(a), C.c[1] + r * Math.sin(a), 1.2 + j * h]).toArray()); uv.push(i / seg, j); }

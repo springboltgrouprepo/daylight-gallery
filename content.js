@@ -9,7 +9,7 @@
 export const site = {
   style: 'modern',
   name: 'Daylight',
-  tagline: 'A museum in five rooms, each named for an hour of light.',
+  tagline: 'A gallery in five rooms, each named for an hour of light.',
 };
 
 export const rooms = {
@@ -17,7 +17,7 @@ export const rooms = {
   hn: { name: 'High Noon', blurb: 'Large paintings at full strength.' },
   ls: { name: 'Long Shadow', blurb: 'Sculpture in low morning sun, and two photographs.' },
   bh: { name: 'Blue Hour', blurb: 'Three films in a darkened room.' },
-  ag: { name: 'Afterglow', blurb: 'The museum store. Prints, ceramics, books and a lamp.' },
+  ag: { name: 'Afterglow', blurb: 'The gallery store. Prints, ceramics, books and a lamp.' },
 };
 
 export const order = ['r1', 'a1', 'a2', 'h3', 'h4', 'h1', 'h2', 'h5', 's1', 's2', 's3', 's4', 's5', 's6', 'o3', 'o4', 'o2', 'o1', 'f1', 'f2', 'f3', 'k3', 'k2', 'k1', 'k4', 'l1', 'l2'];

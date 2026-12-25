@@ -18,11 +18,14 @@ const HLS = /\.m3u8(\?|$)/;
 // The owner sees the working draft. Everyone else sees the last published version.
 const blank = () => ({ pieces: {}, rooms: {}, site: {} }), src = M.src;
 let over = blank(), live = null, mine = false, site0 = null;
-// A member's own museum starts from an empty entrance hall instead of the sample's rooms and works.
-const OWN = { site: { style: 'modern', name: 'My museum', tagline: '' }, rooms: { at: { name: 'Entrance hall', blurb: '' } }, pieces: {}, order: ['a1', 'a2'] };
+// A member's own gallery starts from an empty entrance hall instead of the sample's rooms and works.
+const OWN = { site: { style: 'modern', name: 'My gallery', tagline: '' }, rooms: { at: { name: 'Entrance hall', blurb: '' } }, pieces: {}, order: ['a1', 'a2'] };
 const own = () => !!over.site.own;
 const D = { get site() { return (own() ? OWN : SAMPLE).site; }, get rooms() { return (own() ? OWN : SAMPLE).rooms; }, get pieces() { return (own() ? OWN : SAMPLE).pieces; }, get order() { return (own() ? OWN : SAMPLE).order; } };
-const getPiece = id => { if (!D.pieces[id] && !over.pieces[id]) return null; const p = { id, ...D.pieces[id], ...over.pieces[id] }; p.image = src(p.image); p.video = src(p.video); if (/^a\/p_/.test(p.image)) p.image = `a/${style()}/${p.image.slice(2)}`; return p; };
+// The preview on claude.ai can't reach outside video hosts, so it may carry its own copies of the films, listed in films/list.json.
+let copies = {};
+const nearby = u => { const m = /^https:\/\/[^/]+\/([0-9a-f-]{36})\/(playlist\.m3u8|thumbnail\.jpg)$/.exec(u || ''); return m && copies[m[1]] ? `films/${m[1]}.${m[2][0] === 'p' ? 'mp4' : 'jpg'}` : u; };
+const getPiece = (id, asSaved) => { if (!D.pieces[id] && !over.pieces[id]) return null; const p = { id, ...D.pieces[id], ...over.pieces[id] }; p.image = src(p.image); p.video = src(p.video); if (asSaved !== true) { p.image = nearby(p.image); p.video = nearby(p.video); } if (/^a\/p_/.test(p.image)) p.image = `a/${style()}/${p.image.slice(2)}`; return p; };
 const added = () => Object.entries(over.rooms).filter(([, r]) => r.added).sort((a, b) => a[1].n - b[1].n).map(([id, r]) => ({ id, ...r }));
 const roomIds = () => [...Object.keys(D.rooms), ...added().map(r => r.id)];
 const getRoom = id => ({ id, name: 'New room', blurb: '', ...D.rooms[id], ...over.rooms[id] });
@@ -79,7 +82,7 @@ function drawText() {
     return el('li', {}, el('a', { href: '#walk', onclick: () => { startRoom = id; } }, el('div', { className: 'pic' }, el('img', { src: roomPic(id), alt: '', loading: 'lazy' })), el('div', { className: 'cap' }, el('h3', {}, r.name), el('p', {}, r.blurb))));
   }));
   document.querySelectorAll('img[data-hero]').forEach(i => { const u = heroPic(); if (i.getAttribute('src') !== u) i.src = u; });
-  document.title = s.name + (own() || /museum|gallery/i.test(s.name) ? '' : ' museum'); bigPlan?.names(); mini?.names(); if (W) $('where').textContent = getRoom(W.room).name;
+  document.title = s.name + (own() || /museum|gallery/i.test(s.name) ? '' : ' gallery'); bigPlan?.names(); mini?.names(); if (W) $('where').textContent = getRoom(W.room).name;
 }
 function drawGrid() {
   const all = order().map(getPiece), kinds = own() ? MYKIND : KIND, ks = Object.keys(kinds).filter(k => all.some(kinds[k])); if (!ks.includes(filter)) filter = 'All';
@@ -95,18 +98,18 @@ function info(p, inWalk) {
     if (buy) acts.append(el('a', { className: 'btn', href: buy, target: '_blank', rel: 'noopener' }, 'Buy now'));
     acts.append(el('button', { className: 'btn' + (buy ? ' lite' : ''), type: 'button', onclick: e => { add(p.id); e.currentTarget.textContent = 'Added to bag'; } }, 'Add to bag'));
   }
-  if (!inWalk) acts.append(el('a', { className: 'btn lite', href: '#walk', onclick: () => { startPiece = p.id; } }, 'See it in the museum'));
+  if (!inWalk) acts.append(el('a', { className: 'btn lite', href: '#walk', onclick: () => { startPiece = p.id; } }, 'See it in the gallery'));
   if (editing) acts.append(el('button', { className: 'btn lite', type: 'button', onclick: () => editPiece(p.id) }, 'Edit'));
   const story = String(p.text || '').split(/\n\s*\n/).filter(Boolean).map(t => el('p', { className: 't' }, t));
   return el('div', { className: 'info' }, el('h2', {}, p.title || 'Untitled'), el('p', { className: 'meta' }, [p.medium, p.size].filter(Boolean).join(', ')), p.price > 0 && el('p', { className: 'price' }, usd(p.price)), el('div', { className: 'story' }, story), acts);
 }
-// A work opened: straight on, hung on a stretch of the museum's own wall, with its story on the right.
+// A work opened: straight on, hung on a stretch of the gallery's own wall, with its story on the right.
 let detailId = null;
 const roomOf = id => (scene?.slots.find(s => s.id === id) || scene?.sculpt.find(s => s.id === id))?.room;
 function stage(p) {
   const photo = !p.video && SOLID.includes(p.id), rb = scene?.rooms[roomOf(p.id)]?.base || 'at', st = el('div', { className: `stage ${photo ? 'shot' : p.video ? 'screen' : 'hung'} w-${style()} r-${rb}` });
   const m = media(p, true); st.append(photo ? m : el('div', { className: 'piece' }, m));
-  if (p.video) { m.removeAttribute('loop'); m.loop = true; m.muted = false; m.play?.().catch(() => { m.muted = true; m.play().catch(() => {}); }); m.addEventListener('error', () => st.append(el('p', { className: 'oops' }, 'This video can’t play here. If it’s a Bunny Stream link, it will play once the museum is on its own web address.')), { once: true }); }
+  if (p.video) { m.addEventListener('loadedmetadata', () => { if (m.videoWidth) m.style.setProperty('--a', (m.videoWidth / m.videoHeight).toFixed(4)); }); m.removeAttribute('loop'); m.loop = true; m.muted = false; m.play?.().catch(() => { m.muted = true; m.play().catch(() => {}); }); m.addEventListener('error', () => st.append(el('p', { className: 'oops' }, 'This video can’t play here. If it’s a Bunny Stream link, it will play once the gallery is on its own web address.')), { once: true }); }
   else {
     const move = e => { const b = st.getBoundingClientRect(); m.style.transformOrigin = `${((e.clientX - b.left) / b.width * 100).toFixed(1)}% ${((e.clientY - b.top) / b.height * 100).toFixed(1)}%`; };
     st.onclick = e => { move(e); st.classList.toggle('near'); }; st.onpointermove = e => { if (st.classList.contains('near')) move(e); };
@@ -122,7 +125,7 @@ function openDetail(id, inWalk) {
   d.replaceChildren(stage(p), el('div', { className: 'side2' }, el('div', { className: 'bar' }, el('div', { className: 'turn' }, arrow(-1, 'Previous piece', 'M15 5l-7 7 7 7'), arrow(1, 'Next piece', 'M9 5l7 7-7 7')), shut), info(p, inWalk)));
   if (!d.open) { d.showModal(); shut.focus({ preventScroll: true }); }
 }
-$('detail').addEventListener('close', () => { const was = view === 'walk'; detailId = null; $('detail').querySelectorAll('video').forEach(v => v.pause()); $('detail').replaceChildren(); if (location.hash.startsWith('#work-')) history.replaceState(null, '', '#collection'); if (was) leave(); });
+$('detail').addEventListener('close', () => { if ($('detail').open) return; const was = view === 'walk'; detailId = null; $('detail').querySelectorAll('video').forEach(v => v.pause()); $('detail').replaceChildren(); if (location.hash.startsWith('#work-')) history.replaceState(null, '', '#collection'); if (was) leave(); });
 for (const d of ['detail', 'bag']) $(d).addEventListener('click', e => { if (e.target === $(d)) $(d).close(); });
 
 // ------------------------------------------------------------------ bag
@@ -166,7 +169,7 @@ async function sendBrochure(b) {
   making = false; setTimeout(() => { n.hidden = true; }, 3500);
 }
 
-// ------------------------------------------------------------------ admin: rooms, works, museum, brochures
+// ------------------------------------------------------------------ admin: rooms, works, gallery, brochures
 function field(id, label, value, o = {}) {
   const i = el(o.area ? 'textarea' : o.options ? 'select' : 'input', { id }); if (o.options) i.append(...o.options.map(([v, t]) => el('option', { value: v }, t))); else if (!o.area) i.type = o.type || 'text';
   for (const [k, v] of Object.entries(o.attr || {})) i.setAttribute(k, v); if (o.type !== 'file') i.value = value ?? '';
@@ -198,10 +201,10 @@ function readVideo(t, host) {
   return { error: 'Use a Bunny Stream link, or a link that ends in .m3u8 or .mp4' };
 }
 function editPiece(id, kind) {
-  const old = getPiece(id), fresh = !old || old.hidden, p = old || { title: '', image: '', video: '' }, msg = el('p', { className: 'msg', role: 'status' }), d = $('editor'), solid = SOLID.includes(id), site = getSite();
+  const old = getPiece(id, true), fresh = !old || old.hidden, p = old || { title: '', image: '', video: '' }, msg = el('p', { className: 'msg', role: 'status' }), d = $('editor'), solid = SOLID.includes(id), site = getSite();
   kind ||= p.video ? 'video' : 'image'; if (solid) kind = 'image';
   const host = el('div', { hidden: !site.bunnyHost && true }, field('e-host', 'Your Bunny CDN hostname', site.bunnyHost, { hint: 'In Bunny: Stream, your library, API. It looks like vz-1234abcd-567.b-cdn.net. You only enter it once.', attr: { placeholder: 'vz-….b-cdn.net' } }));
-  const look = el('div', { className: 'now' }); if (p.image || p.video) look.append(media(p));
+  const look = el('div', { className: 'now' }); if (p.image || p.video) look.append(media(old ? getPiece(id) : p));
   const pic = solid ? field('e-file', 'Replace the photo', '', { type: 'file', attr: { accept: 'image/*' }, hint: 'This changes the photo people see up close. The 3D object in the room stays as it is.' })
     : field('e-file', p.image && !p.video ? 'Replace the picture' : 'Choose a picture', '', { type: 'file', attr: { accept: 'image/*' }, hint: 'Any shape works. The frame fits itself.' });
   const film = el('div', { className: 'stack' }, field('e-film', 'Upload a video', '', { type: 'file', attr: { accept: 'video/mp4,video/webm,video/quicktime' }, hint: `MP4 works best. Up to ${LIMIT()} MB.` }), field('e-stream', 'Or paste a video link', /^https:/.test(p.video || '') ? p.video : '', { hint: 'From Bunny Stream, or any link that ends in .mp4 or .m3u8.', attr: { placeholder: 'https://' } }), host);
@@ -251,7 +254,7 @@ const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object
 const flat = o => JSON.stringify(sorted(o));
 function pending() { let n = 0; const a = over, b = live || (mine ? { ...blank(), site: a.site } : blank()); for (const k of ['pieces', 'rooms']) for (const i of new Set([...Object.keys(a[k]), ...Object.keys(b[k])])) if (flat(a[k][i] ?? null) !== flat(b[k][i] ?? null)) n++; for (const i of new Set([...Object.keys(a.site), ...Object.keys(b.site)])) if (flat(a.site[i] ?? null) !== flat(b.site[i] ?? null)) n++; return n; }
 
-const TABS = { rooms: 'Rooms', museum: 'Museum', brochures: 'Brochures', account: 'Account' };
+const TABS = { rooms: 'Rooms', museum: 'Gallery', brochures: 'Brochures', account: 'Account' };
 let tab = 'rooms', room = null, confirmRoom = null;
 const shown = id => { const p = getPiece(id); return p && !p.hidden && (p.image || p.video) ? p : null; };
 const placesIn = id => [...spotsOf(id), ...(own() ? [] : base.sculpt.filter(k => k.room === id).map(k => k.id))];
@@ -271,7 +274,7 @@ function drawRooms() {
     el('div', { className: 'inline' }, field('n-name', 'Room name', '', { attr: { placeholder: first ? 'Paintings, New work, Films…' : '', autocomplete: 'off' } }), el('button', { className: 'btn', type: 'submit' }, 'Create room')), msg);
   f.onsubmit = async e => { e.preventDefault(); const l = added(), id = 'r' + Date.now().toString(36), o = { added: true, n: (l.at(-1)?.n || 0) + 1, name: val('n-name') || `Room ${l.length + 1}`, blurb: '' }; if (await save('rooms/' + id, o, msg)) { over.rooms[id] = o; document.activeElement.blur(); await build(); W?.refresh(); location.hash = 'admin-room-' + id; } };
   const list = el('ul', { className: 'roomcards' }, ids.map(id => { const r = getRoom(id), all = placesIn(id), k = all.filter(shown).length; return el('li', {}, el('a', { href: '#admin-room-' + id }, el('img', { src: roomPic(id), alt: '', loading: 'lazy' }), el('b', {}, r.name), el('span', {}, k ? `${k} of ${all.length} spaces filled` : `Empty, ${many(all.length, 'space')}`), k > 0 && el('div', { className: 'strip' }, all.map(shown).filter(Boolean).slice(0, 5).map(p => media(p))))); }));
-  return first ? [head('Your rooms', `Welcome, ${account.name.split(' ')[0]}. Your museum has an entrance hall. Now give it some rooms.`), f, list] : [head('Rooms', 'Open a room to hang pictures and videos in it.'), list, f];
+  return first ? [head('Your rooms', `Welcome, ${account.name.split(' ')[0]}. Your gallery has an entrance hall. Now give it some rooms.`), f, list] : [head('Rooms', 'Open a room to hang pictures and videos in it.'), list, f];
 }
 const head = (t, note, ...more) => el('div', { className: 'phead' }, el('h2', {}, t), note && el('p', {}, note), ...more);
 function drawRoom() {
@@ -287,10 +290,10 @@ async function dropRoom(id, msg) { for (const s of spotsOf(id)) if (over.pieces[
 function drawMuseum() {
   const s = getSite(), m1 = message(), m2 = message();
   const styles = el('div', { id: 'styles' }, Object.entries(STYLES).map(([k, v]) => el('button', { type: 'button', className: 'style', ariaPressed: String(k === style()), onclick: async () => { if (k === style()) return; if (await saveSite({ style: k }, m1)) { await changed(); } } }, el('img', { src: `a/${k}/hero.jpg`, alt: '' }), el('b', {}, v.name), el('span', {}, k === style() ? 'In use' : v.note))));
-  const f = el('form', { className: 'card2' }, field('g-name', 'Museum name', s.name, { hint: 'On the wall as people walk in, and at the top of every page.' }), field('g-tag', 'One-line description', s.tagline), m2, el('div', { className: 'acts' }, el('button', { className: 'btn', type: 'submit' }, 'Save')));
+  const f = el('form', { className: 'card2' }, field('g-name', 'Gallery name', s.name, { hint: 'On the wall as people walk in, and at the top of every page.' }), field('g-tag', 'One-line description', s.tagline), m2, el('div', { className: 'acts' }, el('button', { className: 'btn', type: 'submit' }, 'Save')));
   f.onsubmit = async e => { e.preventDefault(); if (await saveSite({ name: val('g-name') || D.site.name, tagline: val('g-tag') }, m2)) { document.activeElement.blur(); await changed(); } };
   const sell = choice('g-sells', s.sells ? 'sell' : 'show', [['show', 'Showing my work', 'A portfolio. New pieces start with no price.'], ['sell', 'Showing and selling', 'New pieces start with a price. You can still leave any of them unpriced.']], async v => { if (await saveSite({ sells: v === 'sell' }, m2)) $('state').textContent = `${many(pending(), 'change')} not published yet`; });
-  return [head('Museum', 'Choose the building and put your name on it.'), el('h3', {}, 'Building'), styles, m1, el('h3', {}, 'Name'), f, ...(mine ? [el('h3', {}, 'What it’s for'), sell] : [])];
+  return [head('Gallery', 'Choose the building and put your name on it.'), el('h3', {}, 'Building'), styles, m1, el('h3', {}, 'Name'), f, ...(mine ? [el('h3', {}, 'What it’s for'), sell] : [])];
 }
 function drawBrochures() {
   const s = getSite(), on = s.brochures !== false, msg = message(), files = s.pdfs || [], auto = s.autoBrochure !== false;
@@ -318,7 +321,7 @@ function openPublish() {
     bar.hidden = true; go.disabled = false;
   } }, 'Make my website file');
   const next = el('ol', { className: 'steps', hidden: true }, el('li', {}, 'Open ', el('a', { href: 'https://app.netlify.com/drop', target: '_blank', rel: 'noopener' }, 'Netlify Drop'), ' and sign in, so the site is yours and anyone can open it.'), el('li', {}, 'Drag the zip file onto the page. Netlify gives you the web address.'));
-  d.replaceChildren(el('div', { className: 'side' }, closeButton(() => d.close()), el('h2', {}, 'Publish'), el('p', {}, n ? `${many(n, 'change')} will go into this version.` : 'There are no new changes, but you can make the website file again.'), el('p', { className: 'note' }, mine ? 'In this demonstration your museum doesn’t get its own web address yet. Instead, this makes the finished museum as one file that you can put online.' : 'This makes a complete copy of the museum as one file, ready to put online. The admin area stays here and is not part of the website.'), bar, msg, el('div', { className: 'acts top' }, go), next)); d.showModal();
+  d.replaceChildren(el('div', { className: 'side' }, closeButton(() => d.close()), el('h2', {}, 'Publish'), el('p', {}, n ? `${many(n, 'change')} will go into this version.` : 'There are no new changes, but you can make the website file again.'), el('p', { className: 'note' }, mine ? 'In this demonstration your gallery doesn’t get its own web address yet. Instead, this makes the finished gallery as one file that you can put online.' : 'This makes a complete copy of the gallery as one file, ready to put online. The admin area stays here and is not part of the website.'), bar, msg, el('div', { className: 'acts top' }, go), next)); d.showModal();
 }
 $('publish').onclick = openPublish;
 
@@ -335,19 +338,19 @@ function drawAccount() {
 }
 function drawJoin() {
   const back = account?.out, msg = message(), panel = $('joinForm');
-  if (back) { panel.replaceChildren(el('h2', {}, `Welcome back, ${account.name.split(' ')[0]}`), el('p', {}, 'Your museum is just as you left it.'), el('button', { className: 'btn', type: 'button', onclick: async () => { account.out = false; await M.saveAccount(account); await useMine(true); location.hash = 'admin'; } }, 'Sign in'), el('p', { className: 'note' }, 'To start over with a new account, sign in and choose Delete account.')); return; }
+  if (back) { panel.replaceChildren(el('h2', {}, `Welcome back, ${account.name.split(' ')[0]}`), el('p', {}, 'Your gallery is just as you left it.'), el('button', { className: 'btn', type: 'button', onclick: async () => { account.out = false; await M.saveAccount(account); await useMine(true); location.hash = 'admin'; } }, 'Sign in'), el('p', { className: 'note' }, 'To start over with a new account, sign in and choose Delete account.')); return; }
   const use = choice('j-use', 'show', [['show', 'Show my work', 'A portfolio to walk through'], ['sell', 'Show and sell it', 'Add prices where you want them']]);
   const f = el('form', { noValidate: true }, field('j-name', 'Your name', '', { attr: { autocomplete: 'name', required: '' } }), field('j-mail', 'Email', '', { type: 'email', attr: { autocomplete: 'email' } }), field('j-museum', 'Name your museum', '', { hint: 'You can change it later.', attr: { autocomplete: 'off' } }), el('div', { className: 'stack' }, el('p', { className: 'lab' }, 'What is it for?'), use), msg, el('button', { className: 'btn', type: 'submit' }, 'Create account'),
-    el('p', { className: 'note' }, M.isKept() ? 'This is a demonstration, so there’s no password. What you enter and upload stays in this browser and isn’t sent anywhere.' : 'This is a demonstration. This browser is blocking storage, so your museum will last until you close the page.'));
+    el('p', { className: 'note' }, M.isKept() ? 'This is a demonstration, so there’s no password. What you enter and upload stays in this browser and isn’t sent anywhere.' : 'This is a demonstration. This browser is blocking storage, so your gallery will last until you close the page.'));
   f.onsubmit = async e => {
     e.preventDefault(); const name = val('j-name'), mail = val('j-mail'); if (!name) { $('j-name').focus(); return say(msg, 'Add your name.', true); } if (!/^\S+@\S+\.\S+$/.test(mail)) { $('j-mail').focus(); return say(msg, 'Add an email address. Any address works in this demonstration.', true); }
-    const a = { name, email: mail, at: new Date().toISOString() }, m = { pieces: {}, rooms: {}, site: { own: true, style: 'modern', name: val('j-museum') || `${name.split(' ')[0]}’s museum`, tagline: '', sells: use.value() === 'sell', brochures: false } };
+    const a = { name, email: mail, at: new Date().toISOString() }, m = { pieces: {}, rooms: {}, site: { own: true, style: 'modern', name: val('j-museum') || `${name.split(' ')[0]}’s gallery`, tagline: '', sells: use.value() === 'sell', brochures: false } };
     try { await M.saveAccount(a); await M.saveMuseum(m); account = a; own1.over = m; own1.live = null; await useMine(true); location.hash = 'admin'; } catch (err) { say(msg, 'That didn’t work. ' + (err?.message || 'Try again.'), true); }
   };
   panel.replaceChildren(el('h2', {}, 'Create your account'), f);
 }
 
-// ------------------------------------------------------------------ whose museum is showing
+// ------------------------------------------------------------------ whose gallery is showing
 const sample = { over: null, live: null, db: null, store: null, editing: false }, own1 = { over: null, live: null };
 const localDb = { doc: path => { const [k, id] = path.split('/'); const write = async (v, was) => { try { await M.saveMuseum(own1.over); } catch (e) { put(was); throw e; } M.tidy(own1.over, own1.live).catch(() => {}); }, put = v => { if (k === 'site') own1.over.site = v; else if (v === undefined) delete own1.over[k][id]; else own1.over[k][id] = v; }, was = k === 'site' ? own1.over?.site : own1.over?.[k]?.[id];
   return { async set(v) { if (k === 'live') { own1.live = JSON.parse(v.json); return M.saveLive(own1.live); } put(v); await write(v, was); }, async delete() { put(undefined); await write(undefined, was); } }; } };
@@ -358,13 +361,13 @@ async function useMine(on) {
   room = null; tab = 'rooms'; filter = 'All'; last = -1; if ($('editor').open) $('editor').close(); $('panel').dataset.at = '';
   await build(); saveBag(); drawTop();
 }
-// Header: two clear ways to see the museum, then the person's own things.
+// Header: two clear ways to see the gallery, then the person's own things.
 function drawTop() {
   const dash = editing, join = !site0 && (!account || account.out), s = getSite();
   $('admin').hidden = !dash; $('admin').textContent = mine ? 'My admin' : 'Admin'; $('joinBtn').hidden = !join; $('joinBtn').textContent = account?.out ? 'Sign in' : 'Create account'; $('acctBtn').hidden = !(account && !account.out);
   if (account) { $('acctBtn').firstElementChild.textContent = account.name.trim().split(/\s+/).map(q => q[0]).slice(0, 2).join('').toUpperCase(); $('acctBtn').title = account.name; }
   $('bagBtn').hidden = !order().some(i => getPiece(i).price > 0) || ['studio', 'join'].includes(view);
-  $('swap').hidden = !(account && !account.out) || view === 'join'; $('swapT').textContent = mine ? `This is your museum, ${s.name}.` : 'This is the sample museum.'; $('swapB').textContent = mine ? 'See the sample' : 'Back to my museum';
+  $('swap').hidden = !(account && !account.out) || view === 'join'; $('swapT').textContent = mine ? `This is your gallery, ${s.name}.` : 'This is the sample gallery.'; $('swapB').textContent = mine ? 'See the sample' : 'Back to my gallery';
   document.querySelectorAll('[data-sample]').forEach(e => { e.hidden = own(); }); $('promo').hidden = !join;
   for (const [id, v] of [['navWalk', 'walk'], ['navGrid', 'collection'], ['admin', 'studio']]) view === v && !(id === 'admin' && tab === 'account') ? $(id).setAttribute('aria-current', 'page') : $(id).removeAttribute('aria-current');
   tab === 'account' && view === 'studio' ? $('acctBtn').setAttribute('aria-current', 'page') : $('acctBtn').removeAttribute('aria-current');
@@ -374,6 +377,7 @@ $('swapB').onclick = async () => { const was = view; await useMine(!mine); if (w
 async function connect() {
   if (!window.claude?.use) return;
   const [cdb, assets, dl] = await Promise.all(['db', 'assets', 'downloads'].map(k => window.claude.use(k))); downloads = dl; if (!cdb) return;
+  copies = await fetch('films/list.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
   let first; const begun = new Promise(r => { first = r; });
   const draft = { pieces: {}, rooms: {}, site: {} };
   const redraw = async () => { if (mine) return; await build(); W?.refresh(); if (view === 'studio' && !$('editor').open && !document.activeElement?.closest('#studio form')) drawStudio(); };
@@ -456,9 +460,9 @@ async function build() {
 }
 saveBag();
 const ready = connect().catch(e => console.error(e));
-// On a museum's own website the published version is a file next to the page, and there is no sign-up there.
+// On a gallery's own website the published version is a file next to the page, and there is no sign-up there.
 if (!window.claude?.use) await fetch('site.json').then(r => r.ok ? r.json() : null).then(async v => { if (!v?.published) return; site0 = await fetch('published.json').then(r => r.json()); over = { ...blank(), ...site0 }; }).catch(() => {});
-// Wait a moment for the saved museum, so the default one doesn’t flash by first.
+// Wait a moment for the saved gallery, so the default one doesn’t flash by first.
 else await Promise.race([ready, new Promise(r => setTimeout(r, 4000))]);
 if (!site0) { const m = await M.load().catch(() => ({})); account = m.account || null; own1.over = m.museum || null; own1.live = m.live || null; if (account && !own1.over) account = null; }
 if (account && !account.out) await useMine(true); else await build();
